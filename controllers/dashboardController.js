@@ -39,6 +39,7 @@ exports.getDashboardStats = async (req, res, next) => {
                 text: `Uploaded document "${doc.filename}"`,
                 date: doc.createdAt,
                 thumbnail: doc.thumbnail,
+                id: doc._id
             });
         });
 
@@ -51,6 +52,7 @@ exports.getDashboardStats = async (req, res, next) => {
                 text: `${action} "${docName}"`,
                 date: quiz.createdAt,
                 thumbnail,
+                id: quiz._id
             });
         });
 
@@ -62,6 +64,7 @@ exports.getDashboardStats = async (req, res, next) => {
                 text: `Generated flashcards from "${docName}"`,
                 date: fc.createdAt,
                 thumbnail,
+                id: fc.document ? fc.document._id : fc._id // Navigate to document context for flashcards usually
             });
         });
 

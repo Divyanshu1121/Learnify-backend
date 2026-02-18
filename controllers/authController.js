@@ -41,6 +41,7 @@ exports.register = async (req, res, next) => {
                 email: user.email,
                 plan: user.plan,
                 usage: user.usage,
+                quizUsage: user.quizUsage,
             },
         });
     }
@@ -195,6 +196,7 @@ exports.getMe = async (req, res, next) => {
                 streak: user.streak,
                 plan: user.plan,
                 usage: user.usage,
+                quizUsage: user.quizUsage,
             },
         });
     } catch (error) {

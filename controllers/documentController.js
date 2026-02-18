@@ -98,8 +98,6 @@ exports.deleteDocument = async (req, res, next) => {
             doc.filepath
         );
 
-        console.log("Deleting file:", absoluteFilePath);
-
         if (fs.existsSync(absoluteFilePath)) {
             fs.unlinkSync(absoluteFilePath);
         } else {

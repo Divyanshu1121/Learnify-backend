@@ -53,6 +53,10 @@ const userSchema = new mongoose.Schema(
             summariesGenerated: { type: Number, default: 0 },
             flashcardsGenerated: { type: Number, default: 0 },
             quizzesGenerated: { type: Number, default: 0 }
+        },
+        quizUsage: {
+            count: { type: Number, default: 0 },
+            limitReachedAt: { type: Date, default: null }
         }
     },
     { timestamps: true }
