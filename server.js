@@ -23,7 +23,7 @@ app.use(cors({
         "http://localhost:3000",
         "http://localhost:5173",
         "http://localhost:5174",
-        "https://ai-learning-assistant-frontend-seven.vercel.app"
+        "https://ai-learning-assistant-frontend-three.vercel.app"
     ],
     credentials: true,
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
