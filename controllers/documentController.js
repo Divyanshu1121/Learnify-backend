@@ -1,6 +1,18 @@
+/**
+ * documentController.js
+ * ─────────────────────────────────────────────────────────────────
+ * Handles PDF upload, listing, retrieval, and deletion.
+ * Triggers background RAG processing after successful upload.
+ * ─────────────────────────────────────────────────────────────────
+ */
+
+"use strict";
+
 const Document = require("../models/Document");
-const fs = require("fs")
+const DocumentChunk = require("../models/DocumentChunk");
+const fs = require("fs");
 const path = require("path");
+const { processDocument } = require("../services/ragService");
 
 const getRandomGradient = () => {
     const gradients = [
@@ -15,9 +27,11 @@ const getRandomGradient = () => {
     return gradients[Math.floor(Math.random() * gradients.length)];
 };
 
+// ══════════════════════════════════════════════════════════════════
+// POST /api/documents/
+// ══════════════════════════════════════════════════════════════════
 exports.uploadDocument = async (req, res, next) => {
     try {
-
         const { checkLimit, incrementUsage } = require("../services/subscriptionService");
 
         if (!req.file) {
@@ -25,14 +39,12 @@ exports.uploadDocument = async (req, res, next) => {
             throw new Error("No File Uploaded");
         }
 
-        // Check if user has reached document limit
         try {
-            checkLimit(req.user, 'documents');
+            checkLimit(req.user, "documents");
         } catch (e) {
             res.status(403);
             throw e;
         }
-
 
         const doc = await Document.create({
             user: req.user._id.toString(),
@@ -41,9 +53,25 @@ exports.uploadDocument = async (req, res, next) => {
             filepath: `uploads/${req.file.filename}`,
             filesize: req.file.size,
             thumbnail: getRandomGradient(),
+            ragStatus: "pending",
         });
 
-        await incrementUsage(req.user, 'documents');
+        await incrementUsage(req.user, "documents");
+
+        // ── Trigger RAG processing in the background ──────────────
+        // Read the uploaded file into a buffer, then kick off processing.
+        // This is fire-and-forget: the upload response is sent immediately.
+        // ragStatus transitions: pending → processing → ready | failed
+        const absoluteFilePath = path.join(__dirname, "..", doc.filepath);
+        fs.readFile(absoluteFilePath, (err, buffer) => {
+            if (err) {
+                console.error("[documentController] Failed to read file for RAG:", err.message);
+                Document.findByIdAndUpdate(doc._id, { ragStatus: "failed" }).catch(() => { });
+                return;
+            }
+            // processDocument handles its own errors and status updates
+            processDocument(doc._id, req.user._id, buffer);
+        });
 
         res.status(201).json(doc);
     } catch (error) {
@@ -51,6 +79,9 @@ exports.uploadDocument = async (req, res, next) => {
     }
 };
 
+// ══════════════════════════════════════════════════════════════════
+// GET /api/documents/
+// ══════════════════════════════════════════════════════════════════
 exports.getDocuments = async (req, res, next) => {
     try {
         const docs = await Document.find({ user: req.user._id }).sort({
@@ -62,6 +93,9 @@ exports.getDocuments = async (req, res, next) => {
     }
 };
 
+// ══════════════════════════════════════════════════════════════════
+// GET /api/documents/:id
+// ══════════════════════════════════════════════════════════════════
 exports.getDocumentsById = async (req, res, next) => {
     try {
         const doc = await Document.findOne({
@@ -80,6 +114,9 @@ exports.getDocumentsById = async (req, res, next) => {
     }
 };
 
+// ══════════════════════════════════════════════════════════════════
+// DELETE /api/documents/:id
+// ══════════════════════════════════════════════════════════════════
 exports.deleteDocument = async (req, res, next) => {
     try {
         const doc = await Document.findOne({
@@ -92,17 +129,15 @@ exports.deleteDocument = async (req, res, next) => {
             throw new Error("Document not found");
         }
 
-        const absoluteFilePath = path.join(
-            __dirname,
-            "..",
-            doc.filepath
-        );
-
+        const absoluteFilePath = path.join(__dirname, "..", doc.filepath);
         if (fs.existsSync(absoluteFilePath)) {
             fs.unlinkSync(absoluteFilePath);
         } else {
             console.warn("File not found on disk:", absoluteFilePath);
         }
+
+        // ── Cascade delete all embeddings for this document ───────
+        await DocumentChunk.deleteMany({ documentId: doc._id });
 
         await doc.deleteOne();
 

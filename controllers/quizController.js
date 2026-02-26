@@ -4,6 +4,7 @@ const pdfParse = require("pdf-parse");
 const Document = require("../models/Document");
 const Quiz = require("../models/Quiz");
 const Groq = require("groq-sdk");
+const { trackQuizResult } = require("../services/progressService");
 
 exports.generateQuiz = async (req, res, next) => {
     try {
@@ -136,9 +137,18 @@ IMPORTANT:
 
 exports.saveQuizResult = async (req, res, next) => {
     try {
-        const { quizId, score, accuracy } = req.body;
+        const {
+            quizId,
+            score,
+            accuracy,
+            correctAnswers,
+            wrongAnswers,
+            totalQuestions,
+            weakConcept,
+        } = req.body;
 
-        const quiz = await Quiz.findById(quizId);
+        // Populate document so we can derive topic from its title
+        const quiz = await Quiz.findById(quizId).populate("document", "title");
         if (!quiz) {
             res.status(404);
             throw new Error("Quiz not found");
@@ -147,6 +157,28 @@ exports.saveQuizResult = async (req, res, next) => {
         quiz.score = score;
         quiz.accuracy = accuracy;
         await quiz.save();
+
+        // ── Track quiz progress (fire-and-forget) ────────────────
+        const total = Number(totalQuestions);
+        if (total > 0) {
+            const derivedTopic = quiz.document?.title
+                ? quiz.document.title.toLowerCase().trim().slice(0, 150)
+                : "general";
+
+            const correct = Number(correctAnswers) || 0;
+            const wrong = Number(wrongAnswers) || Math.max(0, total - correct);
+
+            trackQuizResult({
+                userId: req.user._id,
+                topic: derivedTopic,
+                correctAnswers: correct,
+                wrongAnswers: wrong,
+                totalQuestions: total,
+                weakConcept: weakConcept || null,
+            }).catch((err) =>
+                console.error("[quizController] Progress tracking error:", err.message)
+            );
+        }
 
         res.json({ success: true });
     } catch (error) {

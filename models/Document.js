@@ -28,8 +28,14 @@ const documentSchema = new mongoose.Schema(
             default: "",
         },
         thumbnail: {
-            type: String, // verification: css gradient string
+            type: String,
             default: "bg-gradient-to-br from-blue-500 to-indigo-600",
+        },
+        // Tracks background embedding pipeline state
+        ragStatus: {
+            type: String,
+            enum: ["pending", "processing", "ready", "failed"],
+            default: "pending",
         },
     },
     { timestamps: true }
