@@ -1,21 +1,3 @@
-/**
- * UserProgress.js
- * ──────────────────────────────────────────────────────────────────
- * Learnify — Learning Intelligence Engine
- * Tracks per-user, per-topic learning confidence across 4 activities:
- *   Quiz performance · Chat engagement · Document Q&A · Coding exercises
- *
- * Mastery formula (enforced in progressService):
- *   masteryScore =
- *     (quizAccuracy    × 0.40) +
- *     (engagementScore × 0.25) +
- *     (documentAccuracy× 0.20) +
- *     (consistencyScore× 0.15)
- *
- * Unique constraint: one document per (userId, topic) pair.
- * ──────────────────────────────────────────────────────────────────
- */
-
 "use strict";
 
 const mongoose = require("mongoose");
@@ -92,12 +74,35 @@ const userProgressSchema = new mongoose.Schema(
             min: 0,
         },
 
+        // ── Exam Q&A Engine ──────────────────────────────────────
+        examAnswersGenerated: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+        totalMarksAttempted: {
+            type: Number,
+            default: 0,
+            min: 0,
+        },
+
         // ── Mastery & Diagnostics ─────────────────────────────────
         masteryScore: {
             type: Number,
             default: 0,
             min: 0,
             max: 100,
+        },
+        /**
+         * Accumulated mastery contribution from flashcard reviews.
+         * Flashcards can add up to 20 points; this is tracked separately
+         * so it does not overpower the quiz-accuracy component.
+         */
+        flashcardMasteryContrib: {
+            type: Number,
+            default: 0,
+            min: 0,
+            max: 20,
         },
         weakAreas: {
             type: [String],

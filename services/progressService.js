@@ -1,26 +1,3 @@
-/**
- * progressService.js
- * ──────────────────────────────────────────────────────────────────
- * Learnify — Learning Intelligence Engine  (v2)
- *
- * Public API:
- *   trackQuestion({ userId, topic, message, isFollowUp? })
- *   trackQuizResult({ userId, topic, correctAnswers, wrongAnswers, totalQuestions, weakConcept? })
- *   trackDocumentQuery({ userId, topic, wasHelpful? })
- *   trackCodingExercise({ userId, topic })
- *   getProgressByTopic({ userId, topic })
- *   getDashboard({ userId })
- *   extractTopic(text)
- *
- * Mastery formula (v2):
- *   masteryScore =
- *     (quizAccuracy    × 0.40)   ← correct / total quiz answers (lifetime %)
- *     (engagementScore × 0.25)   ← weighted question depth (caps at 30 total questions)
- *     (documentAccuracy× 0.20)   ← helpful RAG responses / total queries
- *     (consistencyScore× 0.15)   ← quizzes taken (caps at 10)
- * ──────────────────────────────────────────────────────────────────
- */
-
 "use strict";
 
 const UserProgress = require("../models/UserProgress");
@@ -73,20 +50,17 @@ const calcMastery = (p) => {
     const quizAccuracy =
         totalQ > 0 ? (p.correctAnswers / totalQ) * 100 : 0;
 
-    // ── Engagement Score (25%) ────────────────────────────────────
-    // Deep questions count 1.5× to reward reflective learning.
     const weightedEngagement =
         (p.questionsAsked - p.deepQuestions) +
-        (p.deepQuestions * DEEP_QUESTION_BONUS);
+        (p.deepQuestions * DEEP_QUESTION_BONUS) +
+        ((p.examAnswersGenerated || 0) * 2);
     const engagementScore = Math.min(weightedEngagement / ENGAGEMENT_CAP, 1) * 100;
 
-    // ── Document Accuracy (20%) ───────────────────────────────────
     const documentAccuracy =
         p.documentQueries > 0
             ? (p.documentCorrectResponses / p.documentQueries) * 100
             : 0;
 
-    // ── Consistency Score (15%) ───────────────────────────────────
     const consistencyScore = Math.min(p.quizzesTaken / CONSISTENCY_CAP, 1) * 100;
 
     const raw =
@@ -95,13 +69,10 @@ const calcMastery = (p) => {
         documentAccuracy * 0.20 +
         consistencyScore * 0.15;
 
-    return Math.round(clamp(raw) * 10) / 10; // 1 decimal, [0, 100]
+    return Math.round(clamp(raw) * 10) / 10;
 };
 
-/**
- * Upserts a UserProgress document (get-or-create, race-condition safe).
- * Uses $setOnInsert so existing docs are only mutated via explicit saves.
- */
+
 const findOrCreateProgress = async (userId, topic) =>
     UserProgress.findOneAndUpdate(
         { userId, topic },
@@ -296,6 +267,31 @@ const trackCodingExercise = async ({ userId, topic }) => {
 };
 
 /**
+ * E) Track generated Mark-Based Academic Answers.
+ * Increments examAnswersGenerated and totalMarksAttempted.
+ *
+ * @param {object} params
+ * @param {string} params.userId
+ * @param {string} params.topic
+ * @param {number} params.marksAttempted
+ * @returns {Promise<object>} updated progress document
+ */
+const trackExamAnswer = async ({ userId, topic, marksAttempted }) => {
+    if (!userId || !topic) throw new Error("trackExamAnswer: userId and topic are required.");
+
+    const normalised = topic.trim().toLowerCase().slice(0, 150);
+    const progress = await findOrCreateProgress(userId, normalised);
+
+    progress.examAnswersGenerated = (progress.examAnswersGenerated || 0) + 1;
+    progress.totalMarksAttempted = (progress.totalMarksAttempted || 0) + (marksAttempted || 0);
+    progress.lastActivity = new Date();
+    progress.masteryScore = calcMastery(progress);
+
+    await progress.save();
+    return progress;
+};
+
+/**
  * Returns a single topic's progress record for the user.
  */
 const getProgressByTopic = async ({ userId, topic }) => {
@@ -349,11 +345,12 @@ const getDashboard = async ({ userId }) => {
         totalQuizzesTaken: sum("quizzesTaken"),
         totalDocumentQueries: sum("documentQueries"),
         totalCodingExercises: sum("codingExercisesCompleted"),
+        totalExamAnswersGenerated: sum("examAnswersGenerated"),
         overallWeakAreas,
         topics: records.map(({
             topic, masteryScore, questionsAsked, deepQuestions, quizzesTaken,
             totalQuestions, correctAnswers, documentQueries, documentCorrectResponses,
-            codingExercisesCompleted, weakAreas, lastActivity,
+            codingExercisesCompleted, examAnswersGenerated, totalMarksAttempted, weakAreas, lastActivity,
         }) => ({
             topic,
             masteryScore,
@@ -365,6 +362,8 @@ const getDashboard = async ({ userId }) => {
             documentQueries,
             documentCorrectResponses,
             codingExercisesCompleted,
+            examAnswersGenerated,
+            totalMarksAttempted,
             weakAreas,
             lastActivity,
         })),
@@ -372,11 +371,68 @@ const getDashboard = async ({ userId }) => {
 };
 
 // ── Exports ───────────────────────────────────────────────────────
+/**
+ * trackFlashcardReview  — Called after each flashcard review session.
+ *
+ * Flashcards contribute max 20% to the topic's overall masteryScore.
+ * The contribution is additive/subtractive in small steps so quiz
+ * accuracy (40%) remains the dominant component.
+ *
+ * @param {object} args
+ * @param {ObjectId} args.userId
+ * @param {string}   args.topic
+ * @param {boolean}  args.correct
+ * @param {boolean}  args.nudgeWeakArea  – true after 3+ consecutive wrongs
+ */
+const trackFlashcardReview = async ({
+    userId,
+    topic,
+    correct,
+    nudgeWeakArea = false,
+}) => {
+    if (!userId || !topic) return;
+    const normalizedTopic = topic.toLowerCase().trim().slice(0, 150);
+    const progress = await findOrCreateProgress(userId, normalizedTopic);
+
+    // Small mastery nudge: +1 for correct, -0.5 for wrong (capped at 20 pts)
+    const currentFlashContrib = Math.min(
+        progress.flashcardMasteryContrib || 0,
+        20
+    );
+    const delta = correct ? 1 : -0.5;
+    progress.flashcardMasteryContrib = clamp(
+        currentFlashContrib + delta,
+        0,
+        20
+    );
+
+    // Weak area flagging
+    if (nudgeWeakArea) {
+        if (!progress.weakAreas.includes(normalizedTopic)) {
+            if (progress.weakAreas.length < MAX_WEAK_AREAS) {
+                progress.weakAreas.push(normalizedTopic);
+            }
+        }
+    } else if (correct) {
+        // Heal weak area if now answering correctly
+        progress.weakAreas = progress.weakAreas.filter(
+            (t) => t !== normalizedTopic
+        );
+    }
+
+    progress.masteryScore = calcMastery(progress);
+    progress.lastActivity = new Date();
+    await progress.save();
+    return progress;
+};
+
 module.exports = {
     trackQuestion,
     trackQuizResult,
     trackDocumentQuery,
     trackCodingExercise,
+    trackExamAnswer,
+    trackFlashcardReview,
     getProgressByTopic,
     getDashboard,
     extractTopic,

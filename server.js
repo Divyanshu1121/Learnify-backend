@@ -27,7 +27,7 @@ app.use(cors({
         "https://ai-learning-assistant-frontend-three.vercel.app"
     ],
     credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"]
 }));
 app.use(express.json());
@@ -46,6 +46,8 @@ app.use("/api/search", require("./routes/searchRoutes"));
 app.use("/api/chat", chatRoutes);
 app.use("/api/progress", require("./routes/progressRoutes"));
 app.use("/api/rag", require("./routes/ragRoutes"));
+app.use("/api/roadmap", require("./routes/roadmapRoutes"));
+app.use("/api/exam", require("./routes/examRoutes"));
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 app.get("/", (req, res) => {
