@@ -2,16 +2,18 @@ const Document = require("../models/Document");
 const Quiz = require("../models/Quiz");
 const Flashcard = require("../models/Flashcard");
 const ChatHistory = require("../models/ChatHistory");
+const ExamAttempt = require("../models/ExamAttempt");
 
 exports.getDashboardStats = async (req, res, next) => {
     try {
         const userId = req.user._id;
 
-        const [docCount, quizCount, flashcardCount, chatCount] = await Promise.all([
+        const [docCount, quizCount, flashcardCount, chatCount, examCount] = await Promise.all([
             Document.countDocuments({ user: userId }),
             Quiz.countDocuments({ user: userId }),
             Flashcard.countDocuments({ userId }),
             ChatHistory.countDocuments({ user: userId }),
+            ExamAttempt.countDocuments({ userId })
         ]);
 
         const recentDocs = await Document.find({ user: userId })
@@ -30,6 +32,11 @@ exports.getDashboardStats = async (req, res, next) => {
             .limit(3)
             .populate("sourceReferenceId", "filename title thumbnail")
             .select("createdAt sourceReferenceId topic");
+
+        const recentExamAttempts = await ExamAttempt.find({ userId })
+            .sort({ createdAt: -1 })
+            .limit(3)
+            .select("createdAt question topic marks mode");
 
         let activities = [];
 
@@ -68,6 +75,17 @@ exports.getDashboardStats = async (req, res, next) => {
             });
         });
 
+        recentExamAttempts.forEach(attempt => {
+            const preview = attempt.topic ? attempt.topic : (attempt.question ? attempt.question.substring(0, 30) + '...' : 'Question');
+            activities.push({
+                type: "exam",
+                text: `Practiced ${attempt.marks}-mark exam answer: "${preview}"`,
+                date: attempt.createdAt,
+                thumbnail: null,
+                id: attempt._id
+            });
+        });
+
         activities.sort((a, b) => new Date(b.date) - new Date(a.date));
         activities = activities.slice(0, 5);
 
@@ -76,7 +94,8 @@ exports.getDashboardStats = async (req, res, next) => {
                 documents: docCount,
                 quizzes: quizCount,
                 flashcards: flashcardCount,
-                chats: chatCount
+                chats: chatCount,
+                examAttempts: examCount
             },
             activities
         });

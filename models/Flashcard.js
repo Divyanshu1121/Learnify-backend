@@ -57,7 +57,7 @@ const flashcardSchema = new mongoose.Schema(
         // ── provenance ─────────────────────────────────────────────
         sourceType: {
             type: String,
-            enum: ["manual", "qa", "quiz-mistake", "document", "interview"],
+            enum: ["manual", "qa", "quiz-mistake", "document", "interview", "exam-answer"],
             default: "manual",
         },
         sourceReferenceId: {
