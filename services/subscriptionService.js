@@ -2,16 +2,20 @@ const PLAN_LIMITS = {
     free: {
         documents: 3,
         summaries: 5,
-        flashcards: 3,
-        quizzes: 3,
+        flashcards: 20, // Total lifetime for free
+        quizzes: 3,    // Daily
+        examPrep: 2,   // Daily
+        roadmaps: 1,   // Total/Topic? Let's say 1 total for free
         export: false,
-        chat: false
+        chat: true     // Basic chat allowed
     },
     pro: {
         documents: Infinity,
         summaries: Infinity,
         flashcards: Infinity,
-        quizzes: Infinity,
+        quizzes: 15,   // Daily
+        examPrep: Infinity,
+        roadmaps: Infinity,
         export: true,
         chat: true
     }
@@ -23,10 +27,11 @@ exports.checkLimit = (user, feature) => {
 
     if (!limits) return false;
 
-    // Daily Quiz Limit Logic
-    if (feature === 'quizzes') {
-        const dailyLimit = plan === 'pro' ? 8 : 3;
-        const usage = user.quizUsage || { count: 0, limitReachedAt: null };
+    // Daily Limits (Quizzes & Exam Prep)
+    if (feature === 'quizzes' || feature === 'examPrep') {
+        const dailyLimit = PLAN_LIMITS[plan][feature];
+        const usageKey = feature === 'quizzes' ? 'quizUsage' : 'examUsage';
+        const usage = user[usageKey] || { count: 0, limitReachedAt: null };
 
         if (usage.limitReachedAt) {
             const lastReached = new Date(usage.limitReachedAt);
@@ -35,20 +40,12 @@ exports.checkLimit = (user, feature) => {
 
             if (diffHours < 24) {
                 const remaining = Math.ceil(24 - diffHours);
-                throw new Error(`Daily quiz limit reached. Please try again after ${remaining} hours.`);
+                throw new Error(`Daily ${feature} limit reached. Please try again after ${remaining} hours.`);
             }
         }
 
-        // Edge case: if count is somehow above limit but limitReachedAt wasn't set (legacy), or just checking
         if (usage.count >= dailyLimit && !usage.limitReachedAt) {
-            // In increment we set the date, but here we just block if full. 
-            // Ideally this state implies we are AT limit.
-            // We can allow one check to pass if we reset logic is strictly in increment, 
-            // but cleaner to block here if at max. 
-            // However, strictly speaking, if limitReachedAt is NOT set, it means they might have just hit count.
-            // We will rely on increment to set the timer. 
-            // But if they are at 3/3, they cannot start 4th.
-            throw new Error(`Daily quiz limit (${dailyLimit}) reached.`);
+            throw new Error(`Daily ${feature} limit (${dailyLimit}) reached. Upgrade to Pro for more.`);
         }
 
         return true;
@@ -83,42 +80,42 @@ exports.checkLimit = (user, feature) => {
 };
 
 exports.incrementUsage = async (user, feature) => {
-    // 1. Handle Daily Quiz Limit
-    if (feature === 'quizzes') {
+    // 1. Handle Daily Limits
+    if (feature === 'quizzes' || feature === 'examPrep') {
         const plan = user.plan || 'free';
-        const dailyLimit = plan === 'pro' ? 8 : 3;
+        const dailyLimit = PLAN_LIMITS[plan][feature];
+        const usageKey = feature === 'quizzes' ? 'quizUsage' : 'examUsage';
 
-        if (!user.quizUsage) user.quizUsage = { count: 0, limitReachedAt: null };
+        if (!user[usageKey]) user[usageKey] = { count: 0, limitReachedAt: null };
 
         // Check if we need to reset
-        if (user.quizUsage.limitReachedAt) {
-            const lastReached = new Date(user.quizUsage.limitReachedAt);
+        if (user[usageKey].limitReachedAt) {
+            const lastReached = new Date(user[usageKey].limitReachedAt);
             const now = new Date();
             const diffHours = (now - lastReached) / (1000 * 60 * 60);
 
             if (diffHours >= 24) {
-                user.quizUsage.count = 0;
-                user.quizUsage.limitReachedAt = null;
+                user[usageKey].count = 0;
+                user[usageKey].limitReachedAt = null;
             }
         }
 
-        user.quizUsage.count += 1;
+        user[usageKey].count += 1;
 
-        if (user.quizUsage.count >= dailyLimit) {
-            // Set timestamp if just hitting the limit
-            if (!user.quizUsage.limitReachedAt) {
-                user.quizUsage.limitReachedAt = new Date();
+        if (user[usageKey].count >= dailyLimit) {
+            if (!user[usageKey].limitReachedAt) {
+                user[usageKey].limitReachedAt = new Date();
             }
         }
-
-        // Fallthrough to update total usage stats as well
     }
 
     const map = {
         documents: 'documentsUploaded',
         summaries: 'summariesGenerated',
         flashcards: 'flashcardsGenerated',
-        quizzes: 'quizzesGenerated'
+        quizzes: 'quizzesGenerated',
+        examPrep: 'examPrepGenerated',
+        roadmaps: 'roadmapsGenerated'
     };
     const usageKey = map[feature];
 

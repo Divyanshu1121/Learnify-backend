@@ -1,6 +1,8 @@
 const Document = require("../models/Document");
 const Flashcard = require("../models/Flashcard");
 const Quiz = require("../models/Quiz");
+const Roadmap = require("../models/Roadmap");
+const ExamAttempt = require("../models/ExamAttempt");
 
 exports.globalSearch = async (req, res, next) => {
     try {
@@ -10,14 +12,16 @@ exports.globalSearch = async (req, res, next) => {
             return res.status(200).json({
                 documents: [],
                 flashcards: [],
-                quizzes: []
+                quizzes: [],
+                roadmaps: [],
+                examHistory: []
             });
         }
 
         const regex = new RegExp(query, 'i'); // Case-insensitive search
 
         // Execute queries in parallel
-        const [documents, flashcards, quizzes] = await Promise.all([
+        const [documents, flashcards, quizzes, roadmaps, examHistory] = await Promise.all([
             Document.find({
                 $or: [
                     { title: regex },
@@ -35,13 +39,28 @@ exports.globalSearch = async (req, res, next) => {
             Quiz.find({
                 topic: regex,
                 user: req.user.id
-            }).select('topic difficulty createdAt').limit(5)
+            }).select('topic difficulty createdAt').limit(5),
+
+            Roadmap.find({
+                goal: regex,
+                userId: req.user.id
+            }).select('goal status createdAt').limit(5),
+
+            ExamAttempt.find({
+                $or: [
+                    { topic: regex },
+                    { question: regex }
+                ],
+                userId: req.user.id
+            }).select('topic marks score createdAt').limit(5)
         ]);
 
         res.status(200).json({
             documents,
             flashcards,
-            quizzes
+            quizzes,
+            roadmaps,
+            examHistory
         });
 
     } catch (error) {

@@ -15,6 +15,7 @@ const {
     completePhase,
     deleteRoadmap,
 } = require("../services/roadmapService");
+const { checkLimit, incrementUsage } = require("../services/subscriptionService");
 
 // ══════════════════════════════════════════════════════════════════
 // POST /api/roadmap/generate
@@ -35,11 +36,19 @@ exports.generate = async (req, res, next) => {
             throw new Error("durationDays must be between 1 and 365.");
         }
 
+        try {
+            checkLimit(req.user, 'roadmaps');
+        } catch (e) {
+            return res.status(403).json({ success: false, message: e.message });
+        }
+
         const roadmap = await generateRoadmap({
             userId: req.user._id,
             goal: goal.trim(),
             durationDays: days,
         });
+
+        await incrementUsage(req.user, 'roadmaps');
 
         return res.status(201).json({ roadmap });
     } catch (error) {

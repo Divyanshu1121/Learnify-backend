@@ -52,9 +52,15 @@ const userSchema = new mongoose.Schema(
             documentsUploaded: { type: Number, default: 0 },
             summariesGenerated: { type: Number, default: 0 },
             flashcardsGenerated: { type: Number, default: 0 },
-            quizzesGenerated: { type: Number, default: 0 }
+            quizzesGenerated: { type: Number, default: 0 },
+            examPrepGenerated: { type: Number, default: 0 },
+            roadmapsGenerated: { type: Number, default: 0 }
         },
         quizUsage: {
+            count: { type: Number, default: 0 },
+            limitReachedAt: { type: Date, default: null }
+        },
+        examUsage: {
             count: { type: Number, default: 0 },
             limitReachedAt: { type: Date, default: null }
         }

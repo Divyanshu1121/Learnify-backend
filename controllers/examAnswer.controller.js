@@ -4,6 +4,7 @@ const examAnswerService = require("../services/examAnswer.service");
 const progressService = require("../services/progressService");
 const Flashcard = require("../models/Flashcard");
 const ExamAttempt = require("../models/ExamAttempt");
+const { checkLimit, incrementUsage } = require("../services/subscriptionService");
 
 const generateAnswer = async (req, res, next) => {
     try {
@@ -24,6 +25,12 @@ const generateAnswer = async (req, res, next) => {
                     success: false,
                     message: "marks must be a valid number between 1 and 15 for exam mode.",
                 });
+            }
+            // Check daily limit for exam prep
+            try {
+                checkLimit(req.user, 'examPrep');
+            } catch (e) {
+                return res.status(403).json({ success: false, message: e.message });
             }
         }
 
@@ -52,6 +59,10 @@ const generateAnswer = async (req, res, next) => {
                 formatValidated: result.formatValidated,
             });
             attemptId = attempt._id.toString();
+            // Increment usage
+            if (isExamMode) {
+                await incrementUsage(req.user, 'examPrep');
+            }
         } catch (saveErr) {
             // Don't fail the request if DB save fails — log and continue
             console.error("[generateAnswer] Failed to save attempt:", saveErr.message);
@@ -97,6 +108,12 @@ const convertToFlashcard = async (req, res, next) => {
             return res.status(400).json({ success: false, message: "answerText and topic are required." });
         }
 
+        try {
+            checkLimit(req.user, 'flashcards');
+        } catch (e) {
+            return res.status(403).json({ success: false, message: e.message });
+        }
+
         const generatedCards = await examAnswerService.generateFlashcardsFromAnswer(answerText, topic);
 
         if (!generatedCards || generatedCards.length === 0) {
@@ -124,6 +141,8 @@ const convertToFlashcard = async (req, res, next) => {
             }
         }
 
+        await incrementUsage(req.user, 'flashcards');
+
         res.status(200).json({
             success: true,
             message: `Successfully created ${addedCount} flashcards.`,
@@ -144,7 +163,15 @@ const generateSummary = async (req, res, next) => {
             return res.status(400).json({ success: false, message: "answerText is required." });
         }
 
+        try {
+            checkLimit(req.user, 'summaries');
+        } catch (e) {
+            return res.status(403).json({ success: false, message: e.message });
+        }
+
         const summaryText = await examAnswerService.generateTwoMarkSummary(answerText);
+
+        await incrementUsage(req.user, 'summaries');
 
         res.status(200).json({
             success: true,

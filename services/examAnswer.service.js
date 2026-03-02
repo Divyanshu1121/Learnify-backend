@@ -17,6 +17,190 @@ const countWords = (text) => {
     return text.trim().split(/\s+/).length;
 };
 
+const validateJSONStructure = (parsedJson, marks) => {
+    const requiredKeys = ["definition", "points"];
+    if (marks >= 4) requiredKeys.push("example");
+    if (marks >= 7) requiredKeys.push("explanation", "diagram", "conclusion");
+
+    for (const key of requiredKeys) {
+        if (!(key in parsedJson)) {
+            throw new Error(`Missing required key: ${key}`);
+        }
+    }
+    if (!Array.isArray(parsedJson.points)) {
+        throw new Error("'points' must be an array");
+    }
+    return true;
+};
+
+const validateBulletCount = (parsedJson, marks) => {
+    const pointsLength = parsedJson.points.length;
+    if (marks === 2 && pointsLength !== 2) throw new Error(`Need exactly 2 points for 2 marks, got ${pointsLength}`);
+    if (marks === 3 && pointsLength !== 3) throw new Error(`Need exactly 3 points for 3 marks, got ${pointsLength}`);
+    if (marks === 4 && pointsLength !== 4) throw new Error(`Need exactly 4 points for 4 marks, got ${pointsLength}`);
+    if (marks === 7 && (pointsLength < 5 || pointsLength > 7)) throw new Error(`Need 5-7 points for 7 marks, got ${pointsLength}`);
+
+    // For non-standard marks, ensure at least some points are generated
+    if (![2, 3, 4, 7].includes(marks) && pointsLength < 2) {
+        throw new Error(`Insufficient points for ${marks} marks, got ${pointsLength}`);
+    }
+    return true;
+};
+
+const enforceWordLimit = (parsedJson, marks) => {
+    let maxLimit = 1500;
+    if (marks === 2) maxLimit = 100;
+    else if (marks === 3) maxLimit = 150;
+    else if (marks === 4) maxLimit = 250;
+    else if (marks === 7) maxLimit = 450;
+
+    const buffer = 5;
+    const maxAllowed = maxLimit + buffer;
+
+    const getFullText = () => [
+        parsedJson.definition,
+        parsedJson.explanation,
+        ...(Array.isArray(parsedJson.points) ? parsedJson.points : []),
+        parsedJson.example,
+        parsedJson.diagram,
+        parsedJson.conclusion
+    ].filter(Boolean).join(" ");
+
+    let currentCount = countWords(getFullText());
+
+    if (currentCount > maxAllowed) {
+        if (parsedJson.explanation && typeof parsedJson.explanation === 'string') {
+            const words = parsedJson.explanation.trim().split(/\s+/);
+            const overage = currentCount - maxAllowed;
+            if (words.length > overage) {
+                parsedJson.explanation = words.slice(0, words.length - overage).join(" ") + "...";
+                currentCount = countWords(getFullText());
+            } else {
+                parsedJson.explanation = "";
+                currentCount = countWords(getFullText());
+            }
+        }
+
+        if (currentCount > maxAllowed && parsedJson.example && typeof parsedJson.example === 'string') {
+            const words = parsedJson.example.trim().split(/\s+/);
+            const overage = currentCount - maxAllowed;
+            if (words.length > overage) {
+                parsedJson.example = words.slice(0, words.length - overage).join(" ") + "...";
+                currentCount = countWords(getFullText());
+            } else {
+                parsedJson.example = "";
+                currentCount = countWords(getFullText());
+            }
+        }
+    }
+};
+
+const updateWordCountField = (parsedJson) => {
+    const currentCount = countWords([
+        parsedJson.definition,
+        parsedJson.explanation,
+        ...(Array.isArray(parsedJson.points) ? parsedJson.points : []),
+        parsedJson.example,
+        parsedJson.diagram,
+        parsedJson.conclusion
+    ].filter(Boolean).join(" "));
+    parsedJson.wordCount = currentCount;
+    return currentCount;
+};
+
+/**
+ * Validate word count against per-mark ranges with tiered behaviour.
+ *
+ * For ALL mark types:
+ *   < hardFail       → HARD FAIL (throw) — triggers 1 regeneration
+ *   hardFail–softMin → WARN + accept (no regen)
+ *   softMin–max      → ACCEPT (ideal range)
+ *   > max            → WARN + accept (enforceWordLimit already trimmed)
+ *
+ * Thresholds per mark:
+ *   2m  → hardFail: 20,  softMin: 40,  ideal: 60–100
+ *   3m  → hardFail: 30,  softMin: 70,  ideal: 120–150
+ *   4m  → hardFail: 60,  softMin: 120, ideal: 180–250
+ *   7m  → hardFail: 200, softMin: 260, ideal: 300–450
+ *
+ * Returns a status string: 'ok' | 'warn'
+ */
+const validateWordRange = (wordCount, marks) => {
+    const ranges = {
+        2: { hardFail: 20, softMin: 40, idealMin: 60, max: 100 },
+        3: { hardFail: 30, softMin: 70, idealMin: 120, max: 150 },
+        4: { hardFail: 60, softMin: 120, idealMin: 180, max: 250 },
+        7: { hardFail: 200, softMin: 260, idealMin: 300, max: 450 },
+    };
+
+    const range = ranges[marks];
+
+    // Unknown mark value — skip validation
+    if (!range) return 'ok';
+
+    const { hardFail, softMin, idealMin, max } = range;
+
+    if (wordCount < hardFail) {
+        throw new Error(
+            `Word count ${wordCount} is critically low (< ${hardFail}) for ${marks} marks. Regenerating.`
+        );
+    }
+
+    if (wordCount < softMin) {
+        console.warn(
+            `[WordRange] ${marks}-mark answer has ${wordCount} words — below soft minimum (${softMin}). Accepting with warning.`
+        );
+        return 'warn';
+    }
+
+    if (wordCount < idealMin) {
+        console.warn(
+            `[WordRange] ${marks}-mark answer has ${wordCount} words — in soft-accept zone (${softMin}–${idealMin}). Accepted.`
+        );
+        return 'warn';
+    }
+
+    if (wordCount > max) {
+        console.warn(
+            `[WordRange] ${marks}-mark answer has ${wordCount} words after trimming (> ${max}). Accepting trimmed result.`
+        );
+        return 'warn';
+    }
+
+    return 'ok';
+};
+
+const regenerateWithStrictMode = async (generateFn, maxRetries = 1) => {
+    let lastError = null;
+    let attempt = 0;
+    const startTime = Date.now();
+
+    while (attempt <= maxRetries) {
+        try {
+            const feedback = attempt > 0
+                ? `\n\nPrevious output violated formatting rules. Strictly follow JSON and word limits. Specific failure: ${lastError.message}`
+                : "";
+
+            const attemptStart = Date.now();
+            const result = await generateFn(feedback);
+            const attemptEnd = Date.now();
+
+            if (attempt > 0) {
+                console.log(`[Validation Retry] Attempt ${attempt} succeeded in ${attemptEnd - attemptStart}ms`);
+            }
+            return result;
+        } catch (error) {
+            lastError = error;
+            attempt++;
+            const attemptEnd = Date.now();
+            console.warn(`[Validation Failed] Attempt ${attempt} failed in ${attemptEnd - startTime}ms. Reason: ${error.message}`);
+        }
+    }
+
+    console.error(`[ExamService] FAILED after ${maxRetries} retries. Total time: ${Date.now() - startTime}ms. Last error: ${lastError.message}`);
+    throw new Error(`Failed to generate valid formatting after ${maxRetries} retries. Last error: ${lastError.message}`);
+};
+
 const DIAGRAM_TOPIC_KEYWORDS = [
     // Networking
     "network", "networking", "lan", "wan", "wlan", "topology",
@@ -104,87 +288,79 @@ STRICT RULES:
 };
 
 const examTemplateBuilder = (question, marks, topic) => {
-    let structureRules = "";
-    let expectedTokens = 500;
-    let totalMaxWords = marks * 40;
+    const wordGuidance = {
+        2: `TARGET: 60–100 words total across all fields.
+- "definition": One full sentence (15–25 words).
+- "points": Exactly 2 bullet points, each 20–35 words. Write complete, detailed sentences — NOT fragments.`,
+        3: `TARGET: 120–150 words total across all fields.
+- "definition": One full sentence (15–25 words).
+- "points": Exactly 3 bullet points, each 30–45 words. Write complete, detailed sentences — NOT fragments.`,
+        4: `TARGET: 180–250 words total across all fields.
+- "definition": One full sentence (15–25 words).
+- "points": Exactly 4 bullet points, each 30–45 words. Write complete sentences.
+- "example": A real-world example in 40–60 words.`,
+        7: `TARGET: 350–450 words total across all fields.
+- "definition": 2–3 sentences (30–50 words).
+- "explanation": 3–5 sentences expanding on the concept (60–100 words).
+- "points": 5–7 bullet points, each 25–40 words.
+- "example": A detailed real-world example (50–80 words).
+- "conclusion": 2–3 closing sentences (30–50 words).`
+    };
 
-    if (marks === 2) {
-        structureRules = `
-[STRICT CAP: Maximum 50-70 words TOTAL across all fields]
-- Definition: 1 short bulleted sentence (max 15 words, start with '- ')
-- Explanation: Leave empty ("")
-- Points: Exactly 2 short bullet points (max 10 words each)
-- Example: 1 short bulleted sentence (max 15 words) or empty
-- Diagram: Leave empty ("")
-- Conclusion: Leave empty ("")`;
-        expectedTokens = 150;
-    } else if (marks === 3) {
-        structureRules = `
-[STRICT CAP: Maximum 90-110 words TOTAL across all fields]
-- Definition: 1 concise bulleted sentence (max 20 words, start with '- ')
-- Explanation: Leave empty ("")
-- Points: Exactly 3 bullet points (max 15 words each)
-- Example: 1 short bulleted sentence (max 20 words)
-- Diagram: Leave empty ("")
-- Conclusion: Leave empty ("")`;
-        expectedTokens = 250;
-    } else if (marks === 4) {
-        structureRules = `
-[STRICT CAP: Maximum 130-160 words TOTAL across all fields]
-- Definition: 1-2 bulleted sentences (max 30 words, start with '- ')
-- Explanation: 2-3 short bullet points (max 40 words total)
-- Points: Exactly 4 crisp bullet points (max 15 words each)
-- Example: 1 short bulleted example (max 20 words)
-- Diagram: ASCII diagram if highly relevant, else empty
-- Conclusion: 1 short bulleted sentence (max 15 words)`;
-        expectedTokens = 400;
-    } else if (marks === 7) {
-        totalMaxWords = 300;
-        structureRules = `
-[STRICT CAP: Maximum 250-300 words TOTAL across all fields]
-- Definition: Clear bulleted definition (max 40 words, start with '- ')
-- Explanation: 3-4 bullet points detailing core concept (max 80 words total)
-- Points: 5-6 detailed bullet points (max 20 words each)
-- Example: Concrete technical bulleted example (max 40 words)
-- Diagram: ASCII diagram (if technical) or empty
-- Conclusion: Bulleted Summary/Advantages (max 30 words)`;
-        expectedTokens = 800;
-    } else {
-        const expectedPoints = Math.max(2, Math.min(marks, 8));
-        totalMaxWords = marks * 40;
-        structureRules = `
-[STRICT CAP: Maximum ${totalMaxWords} words TOTAL across all fields]
-- Proportionally scale content for exactly ${marks} marks.
-- Do NOT exceed ${totalMaxWords} words total.
-- Generate exactly ${expectedPoints} bullet points.`;
-        expectedTokens = marks * 100;
-    }
+    const systemPrompt = `You are an academic university exam answer generator for Indian university (GTU) students.
 
-    const systemPrompt = `You are a strict academic exam evaluator writing a model answer for an Indian university (GTU style).
-Your task is to generate ONLY the exact exam answer in strict JSON format.
+You MUST generate strictly structured JSON answers according to allocated marks.
 
-CRITICAL EXAM RULES:
-1. MUST Output valid JSON only, using this exact schema:
-{
-  "definition": "Clear, concise bulleted definition (start with '- ')",
-  "explanation": "Detailed explanation using strict bullet points (start lines with '- ') if applicable, otherwise empty string \\"\\"",
-  "points": ["Point 1", "Point 2", "Point 3"],
-  "example": "Real world bulleted example (start with '- ') or empty string \\"\\"",
-  "diagram": "ASCII diagram or textual description, or empty string \\"\\"",
-  "conclusion": "Brief bulleted conclusion/advantages (start with '- ') or empty string \\"\\""
-}
-2. ABSOLUTE WORD COUNT LIMIT: You are being tested on extreme brevity. If your TOTAL word count across all JSON fields exceeds ${totalMaxWords} words, YOU FAIL.
-3. USE BULLET POINTS EVERYWHERE: Do not write paragraphs or blocks of text. Structure your explanation, definition, example, and conclusion entirely as bullet points starting with '- '.
-4. NO CONVERSATIONAL FILLER. Never use words like "Here is", "Sure", "In conclusion".
-5. ABSOLUTELY NO BLOG-STYLE WRITING. Keep sentences sharp and clinical.
-6. IF A FIELD SAYS "Leave empty", YOU MUST OUTPUT "".
-7. Strictly adhere to the following field-level constraints based on the ${marks}-mark weight:
-${structureRules}
+CRITICAL WORD COUNT REQUIREMENT FOR ${marks} MARKS:
+${wordGuidance[marks] || 'Write a thorough, detailed answer.'}
 
-Output ONLY the JSON object. Do not wrap it in markdown block quotes.`;
+IMPORTANT: Each bullet point and field MUST be written as complete, detailed sentences with enough depth to reach the word target. Do NOT write one-word or fragment answers. Expand every point with explanation.
 
+GENERAL RULES:
+- Formal academic tone.
+- No conversational language.
+- No markdown inside JSON strings.
+- No decorative headings.
+- No AI disclaimers.
+- No repetition.
 
-    const userMessage = `Topic: ${topic}\nQuestion: ${question}\nMarks: ${marks}`;
+STRUCTURE FOR ${marks} MARKS:
+${marks === 2 ? `{
+  "definition": "One clear sentence defining the concept (15–25 words)",
+  "points": ["First detailed point with full explanation (20–35 words)", "Second detailed point with full explanation (20–35 words)"],
+  "wordCount": <total word count as integer>
+}` :
+            marks === 3 ? `{
+  "definition": "One clear sentence defining the concept (15–25 words)",
+  "points": ["First detailed point (30–45 words)", "Second detailed point (30–45 words)", "Third detailed point (30–45 words)"],
+  "wordCount": <total word count as integer>
+}` :
+                marks === 4 ? `{
+  "definition": "One clear definition sentence (15–25 words)",
+  "points": ["First detailed point (30–45 words)", "Second detailed point (30–45 words)", "Third detailed point (30–45 words)", "Fourth detailed point (30–45 words)"],
+  "example": "A concrete real-world example explaining the concept (40–60 words)",
+  "wordCount": <total word count as integer>
+}` :
+                    `{
+  "definition": "2–3 sentences defining and introducing the concept (30–50 words)",
+  "explanation": "3–5 sentences expanding the concept with details (60–100 words)",
+  "points": ["Point 1 (25–40 words)", "Point 2 (25–40 words)", "Point 3 (25–40 words)", "Point 4 (25–40 words)", "Point 5 (25–40 words)"],
+  "example": "Detailed real-world example (50–80 words)",
+  "diagram": "",
+  "conclusion": "2–3 concluding sentences (30–50 words)",
+  "wordCount": <total word count as integer>
+}`
+        }
+
+Respond ONLY in valid JSON. No extra text outside JSON.`;
+
+    const userMessage = `Question: ${question}\nMarks: ${marks}\nTopic: ${topic || 'General'}`;
+
+    // Token limits: ~1 token ≈ 0.75 words. Add 40% buffer for JSON structure overhead.
+    let expectedTokens = 1200;
+    if (marks === 2) expectedTokens = 350;
+    else if (marks === 3) expectedTokens = 550;
+    else if (marks === 4) expectedTokens = 750;
 
     return { systemPrompt, userMessage, maxTokens: expectedTokens };
 };
@@ -217,62 +393,57 @@ const generateExamAnswer = async ({ question, marks, topic, isExamMode = true })
         throw new Error("Marks must be a valid number between 1 and 15 for exam mode.");
     }
 
-    const { systemPrompt, userMessage, maxTokens } = isExamMode
-        ? examTemplateBuilder(safeQuestion, numericMarks, safeTopic)
-        : normalTemplateBuilder(safeQuestion, safeTopic);
+    const generateCall = async (feedback = "") => {
+        const { systemPrompt, userMessage, maxTokens } = isExamMode
+            ? examTemplateBuilder(safeQuestion, numericMarks, safeTopic)
+            : normalTemplateBuilder(safeQuestion, safeTopic);
 
-    const response = await groq().chat.completions.create({
-        model: GROQ_MODEL,
-        messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userMessage }
-        ],
-        temperature: isExamMode ? 0.3 : 0.7,
-        max_tokens: maxTokens,
-        ...(isExamMode && { response_format: { type: "json_object" } })
-    });
+        const finalSystemPrompt = systemPrompt + feedback;
 
-    let answerText = response.choices[0]?.message?.content?.trim() || "";
+        const response = await groq().chat.completions.create({
+            model: GROQ_MODEL,
+            messages: [
+                { role: "system", content: finalSystemPrompt },
+                { role: "user", content: userMessage }
+            ],
+            temperature: isExamMode ? 0.3 : 0.7,
+            max_tokens: maxTokens,
+            ...(isExamMode && { response_format: { type: "json_object" } })
+        });
 
-    if (!answerText) {
-        throw new Error("Failed to generate answer from AI.");
-    }
+        let answerText = response.choices[0]?.message?.content?.trim() || "";
 
-    let wordLength = 0;
-    let formatValidated = true;
-    let structuredAnswerResult = answerText;
+        if (!answerText) {
+            throw new Error("Failed to generate answer from AI.");
+        }
 
-    if (isExamMode) {
-        try {
+        let wordLength = 0;
+        let formatValidated = true;
+        let structuredAnswerResult = answerText;
+
+        if (isExamMode) {
             if (answerText.startsWith('```json')) {
                 answerText = answerText.replace(/^```json\s*/, '').replace(/\s*```$/, '');
             }
 
-            const parsedJson = JSON.parse(answerText);
-
-            const allText = [
-                parsedJson.definition,
-                parsedJson.explanation,
-                ...(Array.isArray(parsedJson.points) ? parsedJson.points : []),
-                parsedJson.example,
-                parsedJson.diagram,
-                parsedJson.conclusion
-            ].filter(Boolean).join(" ");
-
-            wordLength = countWords(allText);
-
-            const limit = numericMarks * 80;
-            if (wordLength > limit) {
-                formatValidated = false;
+            let parsedJson;
+            try {
+                parsedJson = JSON.parse(answerText);
+            } catch (e) {
+                throw new Error("Invalid JSON format.");
             }
+
+            validateJSONStructure(parsedJson, numericMarks);
+            validateBulletCount(parsedJson, numericMarks);
+
+            enforceWordLimit(parsedJson, numericMarks);
+            wordLength = updateWordCountField(parsedJson);
+
+            validateWordRange(wordLength, numericMarks);
 
             structuredAnswerResult = parsedJson;
 
-            if (
-                isExamMode &&
-                numericMarks >= 7 &&
-                isDiagramTopic(safeTopic, safeQuestion)
-            ) {
+            if (numericMarks >= 7 && isDiagramTopic(safeTopic, safeQuestion)) {
                 const existingDiagram = (parsedJson.diagram || "").trim();
                 if (existingDiagram.length < 20) {
                     const freshDiagram = await generateDiagram(safeTopic, safeQuestion);
@@ -281,26 +452,25 @@ const generateExamAnswer = async ({ question, marks, topic, isExamMode = true })
                     }
                 }
             }
-        } catch (e) {
-            console.error("Failed to parse JSON response:", e, answerText);
-            throw new Error("AI returned malformed structured data. Please regenerate.");
+        } else {
+            wordLength = countWords(answerText);
+            if (wordLength > MAX_WORDS_OVERALL) {
+                const words = answerText.split(/\s+/).slice(0, MAX_WORDS_OVERALL);
+                structuredAnswerResult = words.join(" ") + "... [Trimmed for length limit]";
+                wordLength = countWords(structuredAnswerResult);
+                formatValidated = false;
+            }
         }
-    } else {
-        wordLength = countWords(answerText);
-        if (wordLength > MAX_WORDS_OVERALL) {
-            const words = answerText.split(/\s+/).slice(0, MAX_WORDS_OVERALL);
-            structuredAnswerResult = words.join(" ") + "... [Trimmed for length limit]";
-            wordLength = countWords(structuredAnswerResult);
-            formatValidated = false;
-        }
-    }
 
-    return {
-        structuredAnswer: structuredAnswerResult,
-        wordCount: wordLength,
-        formatValidated,
-        mode: isExamMode ? "exam" : "tutor"
+        return {
+            structuredAnswer: structuredAnswerResult,
+            wordCount: wordLength,
+            formatValidated,
+            mode: isExamMode ? "exam" : "tutor"
+        };
     };
+
+    return await regenerateWithStrictMode(generateCall, isExamMode ? 1 : 0);
 };
 
 const generateFlashcardsFromAnswer = async (answerText, topic) => {
