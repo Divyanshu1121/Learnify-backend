@@ -44,6 +44,23 @@ const userSchema = new mongoose.Schema(
             enum: ['free', 'pro'],
             default: 'free'
         },
+        planExpiry: {
+            type: Date,
+            default: null
+        },
+        subscriptionStatus: {
+            type: String,
+            enum: ['active', 'inactive', 'canceled', 'past_due'],
+            default: 'inactive'
+        },
+        paypalSubscriptionId: {
+            type: String,
+            default: null
+        },
+        country: {
+            type: String,
+            default: 'US'
+        },
         subscriptionDate: {
             type: Date,
             default: Date.now

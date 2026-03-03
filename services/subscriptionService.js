@@ -1,23 +1,21 @@
 const PLAN_LIMITS = {
     free: {
-        documents: 3,
-        summaries: 5,
-        flashcards: 20, // Total lifetime for free
-        quizzes: 3,    // Daily
-        examPrep: 2,   // Daily
-        roadmaps: 1,   // Total/Topic? Let's say 1 total for free
-        export: false,
-        chat: true     // Basic chat allowed
+        documents: 3,        // Total lifetime
+        summaries: 5,        // Total lifetime
+        flashcards: 20,      // Total lifetime
+        quizzes: 3,          // Daily
+        examPrep: 2,         // Daily
+        roadmaps: 1,         // Total lifetime
+        export: false
     },
     pro: {
-        documents: Infinity,
-        summaries: Infinity,
+        documents: 50,       // Monthly (soft cap for now)
+        summaries: 50,       // Monthly (soft cap for now)
         flashcards: Infinity,
-        quizzes: 15,   // Daily
-        examPrep: Infinity,
-        roadmaps: Infinity,
-        export: true,
-        chat: true
+        quizzes: 15,         // Daily
+        examPrep: 20,        // Daily
+        roadmaps: 10,        // Monthly (soft cap for now)
+        export: true
     }
 };
 

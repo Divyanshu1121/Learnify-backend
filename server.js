@@ -30,6 +30,9 @@ app.use(cors({
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"]
 }));
+
+// Webhook route will be handled in standard routes now, or we can use specific middleware there.
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

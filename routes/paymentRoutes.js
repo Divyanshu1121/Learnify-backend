@@ -1,37 +1,21 @@
 const express = require('express');
 const router = express.Router();
 const protect = require('../middleware/auth');
-const User = require('../models/User');
+const { createSubscription, verifySubscription, handleWebhook } = require('../controllers/paymentController');
 
-// @desc    Upgrade to Pro (Dummy Payment)
-// @route   POST /api/payment/upgrade
+// @desc    Get PayPal Plan ID based on country
+// @route   POST /api/payment/create-subscription
 // @access  Private
-router.post('/upgrade', protect, async (req, res, next) => {
-    try {
-        const user = await User.findById(req.user.id);
+router.post('/create-subscription', protect, createSubscription);
 
-        if (!user) {
-            res.status(404);
-            throw new Error('User not found');
-        }
+// @desc    Verify PayPal Subscription after approval
+// @route   POST /api/payment/verify-subscription
+// @access  Private
+router.post('/verify-subscription', protect, verifySubscription);
 
-        user.plan = 'pro';
-        user.subscriptionDate = Date.now();
-        await user.save();
-
-        res.json({
-            success: true,
-            message: 'Successfully upgraded to Pro Plan!',
-            user: {
-                id: user._id,
-                name: user.name,
-                email: user.email,
-                plan: user.plan
-            }
-        });
-    } catch (error) {
-        next(error);
-    }
-});
+// @desc    PayPal Webhook
+// @route   POST /api/payment/webhook
+// @access  Public
+router.post('/webhook', handleWebhook);
 
 module.exports = router;

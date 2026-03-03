@@ -3,8 +3,23 @@ const bcrypt = require('bcryptjs');
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const { OAuth2Client } = require('google-auth-library');
+const axios = require('axios');
 
 const client = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+
+const detectCountry = async (ip) => {
+    try {
+        // Skip for localhost
+        if (ip === '::1' || ip === '127.0.0.1' || ip.includes('::ffff:127.0.0.1')) {
+            return 'IN'; // Default to IN for development if on local
+        }
+        const response = await axios.get(`https://ipapi.co/${ip}/json/`);
+        return response.data.country_code || 'US';
+    } catch (error) {
+        console.error('Country detection failed:', error.message);
+        return 'US'; // Default fallback
+    }
+};
 
 
 const generateToken = (id) => {
@@ -28,8 +43,11 @@ exports.register = async (req, res, next) => {
 
         const hashedPassword = await bcrypt.hash(password, 10);
 
+        const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+        const country = await detectCountry(ip);
+
         const user = await User.create({
-            name, email, password: hashedPassword,
+            name, email, password: hashedPassword, country
         });
 
         res.status(201).json({
@@ -40,6 +58,7 @@ exports.register = async (req, res, next) => {
                 name: user.name,
                 email: user.email,
                 plan: user.plan,
+                country: user.country,
                 usage: user.usage,
                 quizUsage: user.quizUsage,
             },
@@ -105,6 +124,13 @@ exports.login = async (req, res, next) => {
         // Update streak
         user = await updateStreak(user);
 
+        // Update country if missing or default
+        if (!user.country || user.country === 'US') {
+            const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+            user.country = await detectCountry(ip);
+            await user.save();
+        }
+
         res.status(200).json({
             success: true,
             token: generateToken(user._id),
@@ -114,6 +140,7 @@ exports.login = async (req, res, next) => {
                 email: user.email,
                 streak: user.streak,
                 plan: user.plan,
+                country: user.country,
                 usage: user.usage,
             },
         });
@@ -147,17 +174,28 @@ exports.googleLogin = async (req, res, next) => {
             }
         } else {
             // Create new user
+            const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+            const country = await detectCountry(ip);
+
             user = await User.create({
                 name,
                 email,
                 provider: 'google',
                 googleId,
+                country
                 // No password for Google users
             });
         }
 
         // Update streak
         user = await updateStreak(user);
+
+        // Update country if missing or default
+        if (!user.country || user.country === 'US') {
+            const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+            user.country = await detectCountry(ip);
+            await user.save();
+        }
 
         res.status(200).json({
             success: true,
@@ -168,6 +206,7 @@ exports.googleLogin = async (req, res, next) => {
                 email: user.email,
                 streak: user.streak,
                 plan: user.plan,
+                country: user.country,
                 usage: user.usage,
             },
         });
@@ -195,6 +234,7 @@ exports.getMe = async (req, res, next) => {
                 email: user.email,
                 streak: user.streak,
                 plan: user.plan,
+                country: user.country,
                 usage: user.usage,
                 quizUsage: user.quizUsage,
             },
